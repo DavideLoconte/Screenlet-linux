@@ -4,7 +4,7 @@ version = "0.0.1"
 edition = "2021"
 license = "MIT"
 description = "Your Android tablet as a low-latency second screen for GNOME, with touch and pen"
-repository = "https://github.com/DavideLoconte/Screenlet-gnome"
+repository = "https://github.com/DavideLoconte/Screenlet-linux"
 
 [profile.release]
 lto = "thin"

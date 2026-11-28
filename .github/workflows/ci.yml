@@ -10,20 +10,38 @@ on:
   pull_request:
 
 permissions:
-  contents: write  # the release, on a tag
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
 
 jobs:
   fedora:
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
     container: registry.fedoraproject.org/fedora:44
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Fedora's own Rust, as in the Containerfile: a Fedora update can bring
+      # new clippy lints.
       - name: Build environment
         run: |
           dnf -y install --setopt=install_weak_deps=False cargo rust clippy gcc pkgconf-pkg-config gtk4-devel \
             libadwaita-devel gstreamer1-devel gstreamer1-plugins-base-devel gstreamer1-plugins-good \
             gstreamer1-plugins-bad-free gstreamer1-plugins-ugly-free pipewire-gstreamer libusb1-devel \
-            openssl-devel rpm-build
+            openssl-devel rpm-build tar zstd
+          rustc --version
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: github.ref_type != 'tag'
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: fedora-${{ hashFiles('Cargo.lock') }}
       - name: Test
         run: cargo test --release --locked
       - name: Lint
@@ -33,23 +51,37 @@ jobs:
         run: '[ "v$(sed -n "s/^version = \"\(.*\)\"/\1/p" Cargo.toml | head -1)" = "$GITHUB_REF_NAME" ]'
       - name: RPM
         run: tools/package.sh rpm
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: screenlet-rpm
           path: dist/*.rpm
 
   ubuntu:
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      RUSTUP_TOOLCHAIN: 1.100.1
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Build environment
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libgtk-4-dev libadwaita-1-dev libgstreamer1.0-dev \
             libgstreamer-plugins-base1.0-dev libusb-1.0-0-dev libssl-dev pkg-config
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: github.ref_type != 'tag'
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ubuntu-${{ env.RUSTUP_TOOLCHAIN }}-${{ hashFiles('Cargo.lock') }}
       - name: DEB
         run: tools/package.sh deb
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: screenlet-deb
           path: dist/*.deb
@@ -58,14 +90,18 @@ jobs:
     if: github.ref_type == 'tag'
     needs: [fedora, ubuntu]
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: dist
           merge-multiple: true
       - name: Release
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
-          gh release create "$GITHUB_REF_NAME" --prerelease --title "Screenlet for GNOME $GITHUB_REF_NAME" --generate-notes dist/*.rpm dist/*.deb
+          (cd dist && sha256sum -- *.rpm *.deb > SHA256SUMS)
+          gh release create "$GITHUB_REF_NAME" --prerelease --verify-tag --title "Screenlet for GNOME $GITHUB_REF_NAME" --generate-notes dist/*.rpm dist/*.deb dist/SHA256SUMS

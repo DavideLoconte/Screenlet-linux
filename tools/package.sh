@@ -42,7 +42,7 @@ Depends: libgtk-4-1 (>= 4.14), libadwaita-1-0 (>= 1.5), libgstreamer1.0-0, gstre
 Recommends: gstreamer1.0-plugins-ugly, network-manager
 Section: utils
 Priority: optional
-Homepage: https://github.com/DavideLoconte/Screenlet-gnome
+Homepage: https://github.com/DavideLoconte/Screenlet-linux
 Description: Android tablet as a low-latency second screen for GNOME
  Extends or mirrors the desktop on an Android tablet running Screenlet
  Companion, with touch and pen, over a USB cable, the network or Wi-Fi Direct.
@@ -61,7 +61,7 @@ Version: $version
 Release: 1
 Summary: Android tablet as a low-latency second screen for GNOME
 License: MIT
-URL: https://github.com/DavideLoconte/Screenlet-gnome
+URL: https://github.com/DavideLoconte/Screenlet-linux
 Requires: gtk4 >= 4.14, libadwaita >= 1.5, gstreamer1-plugins-base, gstreamer1-plugins-good, gstreamer1-plugins-bad-free, pipewire-gstreamer, libusb1, openssl-libs, polkit
 Recommends: gstreamer1-plugins-ugly-free, NetworkManager
 %description

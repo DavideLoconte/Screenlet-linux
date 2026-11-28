@@ -3,7 +3,7 @@
  "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
 <policyconfig>
   <vendor>Screenlet</vendor>
-  <vendor_url>https://github.com/DavideLoconte/Screenlet-gnome</vendor_url>
+  <vendor_url>https://github.com/DavideLoconte/Screenlet-linux</vendor_url>
   <action id="io.github.davideloconte.screenlet.pen">
     <description>Use the tablet's pen as a pen tablet on this PC</description>
     <message>Screenlet wants to add the tablet's pen as a pen tablet</message>
