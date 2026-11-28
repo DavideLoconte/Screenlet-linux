@@ -1,7 +1,6 @@
-//! Core protocol primitives and packet codecs for Screenlet protocol version 1 (PROTOCOL.md).
-//!
-//! Provides protocol constants, SAS pairing code computation, AES-GCM envelope encryption,
-//! video packet framing, and telemetry/input message parsing. Tested against shared test vectors.
+//! Screenlet's protocol, version 1 (PROTOCOL.md): the constants, the pairing
+//! code, the sealed packets and the messages inside them, checked against
+//! the test vectors all four apps share.
 
 use openssl::cipher::Cipher;
 use openssl::cipher_ctx::CipherCtx;
@@ -25,14 +24,11 @@ pub const FROM_APP: u32 = 2;
 pub const NONCE: usize = 12;
 pub const TAG: usize = 16;
 pub const VIDEO_HEADER: usize = 18;
-/// Maximum video payload size (in bytes) fitting within a standard 1500-byte Ethernet MTU frame.
-pub const PAYLOAD: usize = 1472 - VIDEO_HEADER - NONCE - TAG;
-/// Large video payload size (in bytes) fitting within a 16 KiB datagram for reduced decryption overhead.
-pub const LARGE_PAYLOAD: usize = 16384 - VIDEO_HEADER - NONCE - TAG;
+pub const PAYLOAD: usize = 1472 - VIDEO_HEADER - NONCE - TAG;        // a packet in one Ethernet frame
+pub const LARGE_PAYLOAD: usize = 16384 - VIDEO_HEADER - NONCE - TAG; // a 16 KiB datagram: fewer decryptions on the tablet
 pub const STAGES: usize = 5;
 pub const STATS_SIZE: usize = 1 + 8 + STAGES * 6;
-/// Legacy telemetry payload size for earlier client versions supporting two timing stages.
-pub const EARLIER_STATS_SIZE: usize = 1 + 8 + 12;
+pub const EARLIER_STATS_SIZE: usize = 1 + 8 + 12; // apps before the five stages sent two
 pub const MAX_PACKET: usize = NONCE + VIDEO_HEADER + LARGE_PAYLOAD + TAG;
 
 pub fn hex(bytes: &[u8]) -> String {
@@ -52,6 +48,7 @@ fn sha256(parts: &[&[u8]]) -> [u8; 32] {
     for part in parts {
         hash.update(part);
     }
+
     hash.finish()
 }
 
@@ -59,19 +56,21 @@ pub fn fingerprint(der: &[u8]) -> String {
     hex(&sha256(&[der]))
 }
 
-/// Computes the six-digit decimal SAS verification code derived from endpoint certificates and exchange nonces.
+/// The six digits both screens show (PROTOCOL.md §2.2): the certificates in
+/// byte order, so either end computes the same.
 pub fn pairing_code(a: &[u8], b: &[u8], pc_nonce: &[u8], app_nonce: &[u8]) -> String {
     let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
     let d = sha256(&[lo, hi, pc_nonce, app_nonce]);
+
     format!("{:06}", u32::from_be_bytes([d[0], d[1], d[2], d[3]]) % 1_000_000)
 }
 
-/// Computes the cryptographic commitment string binding the client nonce and certificate exchange.
+/// What the app commits to before it sees this PC's nonce.
 pub fn commitment(app_nonce: &[u8], app_cert: &[u8], pc_cert: &[u8]) -> String {
     hex(&sha256(&[app_nonce, app_cert, pc_cert]))
 }
 
-/// State-retaining AES-256-GCM packet encryptor for unidirectional packet streams.
+/// AES-256-GCM for one direction: the nonce is the direction and a count, never reused.
 pub struct Sealer {
     ctx: CipherCtx,
     direction: u32,
@@ -85,26 +84,30 @@ impl Sealer {
         Sealer { ctx, direction, count: 0 }
     }
 
-    /// Encrypts the payload into the output buffer and returns the total packet size.
+    /// The packet into `out`: its length.
     pub fn seal(&mut self, body: &[u8], out: &mut [u8]) -> usize {
         let n = self.seal_with(self.count, body, out);
         self.count += 1;
+
         n
     }
 
+    /// With a given count, for the test vectors.
     pub fn seal_with(&mut self, count: u64, body: &[u8], out: &mut [u8]) -> usize {
         out[..4].copy_from_slice(&self.direction.to_be_bytes());
         out[4..NONCE].copy_from_slice(&count.to_be_bytes());
+
         let (nonce, rest) = out.split_at_mut(NONCE);
         self.ctx.encrypt_init(None, None, Some(nonce)).expect("nonce");
         let n = self.ctx.cipher_update(body, Some(&mut rest[..body.len()])).expect("seal");
         self.ctx.cipher_final(&mut rest[n..]).expect("seal");
         self.ctx.tag(&mut rest[body.len()..body.len() + TAG]).expect("tag");
+
         NONCE + body.len() + TAG
     }
 }
 
-/// Authenticated decryptor for incoming datagrams with sliding-window replay protection.
+/// The other direction's packets, each opened once: a replayed one is dropped.
 pub struct Opener {
     ctx: CipherCtx,
     direction: u32,
@@ -118,28 +121,30 @@ impl Opener {
         Opener { ctx, direction, replay: Replay::default() }
     }
 
-    /// Authenticates and decrypts an incoming packet into the output buffer.
-    ///
-    /// Returns `None` if authentication fails, the packet is replayed, or direction tags mismatch.
+    /// The body, or `None` for a packet that is forged, replayed or from the wrong direction.
     pub fn open<'a>(&mut self, packet: &[u8], out: &'a mut [u8]) -> Option<&'a [u8]> {
         if packet.len() < NONCE + TAG + 1 || u32::from_be_bytes(packet[..4].try_into().ok()?) != self.direction {
             return None;
         }
+
         let count = u64::from_be_bytes(packet[4..NONCE].try_into().ok()?);
         let body = packet.len() - NONCE - TAG;
         if body > out.len() || !self.replay.fresh(count) {
             return None;
         }
+
         self.ctx.decrypt_init(None, None, Some(&packet[..NONCE])).ok()?;
         self.ctx.set_tag(&packet[NONCE + body..]).ok()?;
         let n = self.ctx.cipher_update(&packet[NONCE..NONCE + body], Some(&mut out[..body])).ok()?;
         self.ctx.cipher_final(&mut out[n..]).ok()?;
+
+        // Only once it is authentic: a forged packet must not move the window.
         self.replay.accept(count);
         Some(&out[..body])
     }
 }
 
-/// Sliding-window replay protection filter maintaining a 64-packet historical window.
+/// The highest count seen and which of the 64 below it came already.
 #[derive(Default)]
 pub struct Replay {
     highest: Option<u64>,
@@ -167,7 +172,7 @@ impl Replay {
     }
 }
 
-/// Encodes a binary video packet header describing frame sequence, index, and capture timestamp.
+/// PROTOCOL.md §3.3: kind, keyframe, frame number, packet index and count, capture time.
 pub fn video_header(keyframe: bool, frame: u32, index: u16, count: u16, captured: i64) -> [u8; VIDEO_HEADER] {
     let mut h = [0u8; VIDEO_HEADER];
     h[0] = VIDEO;
@@ -179,7 +184,7 @@ pub fn video_header(keyframe: bool, frame: u32, index: u16, count: u16, captured
     h
 }
 
-/// Telemetry statistics reported periodically by the client application (PROTOCOL.md §3.5).
+/// The app's latency report (PROTOCOL.md §3.5), each stage as median, 90th percentile and max in ms.
 pub struct Stats {
     pub shown: u32,
     pub lost: u32,
@@ -192,10 +197,12 @@ impl Stats {
         if (body.len() != STATS_SIZE && body.len() != EARLIER_STATS_SIZE) || body[0] != STATS {
             return None;
         }
+
         let triple = |s: usize| {
             let v = |q: usize| u16::from_be_bytes([body[9 + s * 6 + q * 2], body[10 + s * 6 + q * 2]]) as f64 / 10.0;
             [v(0), v(1), v(2)]
         };
+
         let mut stages = [None; STAGES];
         let decoding = if body.len() == STATS_SIZE {
             for (s, stage) in stages.iter_mut().enumerate() {
@@ -206,6 +213,7 @@ impl Stats {
             stages[0] = Some(triple(0));
             triple(1)[0]
         };
+
         Some(Stats {
             shown: u32::from_be_bytes(body[1..5].try_into().ok()?),
             lost: u32::from_be_bytes(body[5..9].try_into().ok()?),
@@ -219,7 +227,8 @@ pub const PEN_SAMPLE: usize = 9;
 pub const MAX_FINGERS: usize = 10;
 pub const TOUCH_MAX: f64 = 65535.0;
 
-/// Parsed input event payload containing active touch contact points and stylus samples.
+/// An INPUT packet (PROTOCOL.md §3.4): every finger down, at 0..1 of the
+/// display, and the pen's samples since the last packet.
 pub struct Input<'a> {
     pub fingers: Vec<(u8, f64, f64)>,
     pub pen: &'a [u8],
@@ -230,15 +239,18 @@ impl<'a> Input<'a> {
         if body.len() < 3 || body[0] != INPUT {
             return None;
         }
+
         let count = body[1] as usize;
         let at = 2 + count * 5;
         if count > MAX_FINGERS || body.len() < at + 1 {
             return None;
         }
+
         let samples = body[at] as usize;
         if body.len() != at + 1 + samples * PEN_SAMPLE {
             return None;
         }
+
         let fingers = (0..count)
             .map(|i| {
                 let f = &body[2 + i * 5..];
@@ -247,6 +259,7 @@ impl<'a> Input<'a> {
                 (f[0], x, y)
             })
             .collect();
+
         Some(Input { fingers, pen: &body[at + 1..] })
     }
 }
