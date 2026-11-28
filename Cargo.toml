@@ -17,7 +17,7 @@ gst = { version = "0.25.4", package = "gstreamer" }
 gst_app = { version = "0.25.2", package = "gstreamer-app" }
 gtk = { version = "0.11.5", package = "gtk4", features = ["v4_14"] }
 libc = "0.2.191"
-mdns-sd = "0.21.6"
+mdns-sd = "0.22.0"
 openssl = "0.10.81"
 rusb = "0.9.4"
 serde_json = "1.0.154"
