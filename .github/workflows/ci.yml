@@ -17,7 +17,7 @@ jobs:
     runs-on: ubuntu-24.04
     container: registry.fedoraproject.org/fedora:44
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - name: Build environment
         run: |
           dnf -y install --setopt=install_weak_deps=False cargo rust clippy gcc pkgconf-pkg-config gtk4-devel \
@@ -33,7 +33,7 @@ jobs:
         run: '[ "v$(sed -n "s/^version = \"\(.*\)\"/\1/p" Cargo.toml | head -1)" = "$GITHUB_REF_NAME" ]'
       - name: RPM
         run: tools/package.sh rpm
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v7
         with:
           name: screenlet-rpm
           path: dist/*.rpm
@@ -41,7 +41,7 @@ jobs:
   ubuntu:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - name: Build environment
         run: |
           sudo apt-get update
@@ -49,7 +49,7 @@ jobs:
             libgstreamer-plugins-base1.0-dev libusb-1.0-0-dev libssl-dev pkg-config
       - name: DEB
         run: tools/package.sh deb
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v7
         with:
           name: screenlet-deb
           path: dist/*.deb
@@ -59,8 +59,8 @@ jobs:
     needs: [fedora, ubuntu]
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/download-artifact@v5
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true
